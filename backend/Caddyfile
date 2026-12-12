@@ -1,0 +1,10 @@
+{$FORUM_LAN_HOST:localhost} {
+    tls internal
+    encode zstd gzip
+    handle_path /livekit/* {
+        reverse_proxy {$FORUM_RTC_UPSTREAM:livekit:7880}
+    }
+    handle {
+        reverse_proxy api:8000
+    }
+}

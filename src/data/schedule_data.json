@@ -1,0 +1,387 @@
+{
+  "workday": {
+    "date": "2026-12-09",
+    "day_of_week": "Среда",
+    "start": "09:00",
+    "end": "19:00",
+    "slot_minutes": 30
+  },
+  "employees": [
+    {
+      "id": "E1",
+      "name": "Алексей Смирнов",
+      "role": "Тимлид",
+      "mode": "office",
+      "work_hours": [
+        "09:00",
+        "18:00"
+      ],
+      "lunch_break": [
+        "13:00",
+        "14:00"
+      ],
+      "busy_slots": [
+        {
+          "start": "10:00",
+          "end": "11:00",
+          "meeting_id": "M01"
+        }
+      ]
+    },
+    {
+      "id": "E2",
+      "name": "Мария Волкова",
+      "role": "Backend",
+      "mode": "office",
+      "work_hours": [
+        "10:00",
+        "19:00"
+      ],
+      "lunch_break": [
+        "14:00",
+        "15:00"
+      ],
+      "busy_slots": [
+        {
+          "start": "11:00",
+          "end": "12:00",
+          "meeting_id": "M02"
+        }
+      ]
+    },
+    {
+      "id": "E3",
+      "name": "Дмитрий Козлов",
+      "role": "Frontend",
+      "mode": "remote",
+      "work_hours": [
+        "09:30",
+        "18:30"
+      ],
+      "lunch_break": [
+        "13:00",
+        "14:00"
+      ],
+      "busy_slots": [
+        {
+          "start": "15:00",
+          "end": "16:00",
+          "meeting_id": "EXT-1"
+        }
+      ]
+    },
+    {
+      "id": "E4",
+      "name": "Елена Новикова",
+      "role": "Аналитик",
+      "mode": "office",
+      "work_hours": [
+        "09:00",
+        "18:00"
+      ],
+      "lunch_break": [
+        "12:30",
+        "13:30"
+      ],
+      "busy_slots": [
+        {
+          "start": "10:00",
+          "end": "11:00",
+          "meeting_id": "M01"
+        },
+        {
+          "start": "16:00",
+          "end": "17:00",
+          "meeting_id": "M04"
+        }
+      ]
+    },
+    {
+      "id": "E5",
+      "name": "Игорь Морозов",
+      "role": "DevOps",
+      "mode": "remote",
+      "work_hours": [
+        "10:00",
+        "19:00"
+      ],
+      "lunch_break": [
+        "14:00",
+        "15:00"
+      ],
+      "busy_slots": [
+        {
+          "start": "11:00",
+          "end": "12:00",
+          "meeting_id": "M02"
+        }
+      ]
+    },
+    {
+      "id": "E6",
+      "name": "Анна Соколова",
+      "role": "Дизайнер",
+      "mode": "office",
+      "work_hours": [
+        "09:00",
+        "17:30"
+      ],
+      "lunch_break": [
+        "13:00",
+        "14:00"
+      ],
+      "busy_slots": [
+        {
+          "start": "14:30",
+          "end": "15:30",
+          "meeting_id": "M03"
+        }
+      ]
+    },
+    {
+      "id": "E7",
+      "name": "Сергей Лебедев",
+      "role": "PM / Заказчик",
+      "mode": "office",
+      "work_hours": [
+        "09:00",
+        "18:00"
+      ],
+      "lunch_break": [
+        "13:00",
+        "14:00"
+      ],
+      "busy_slots": [
+        {
+          "start": "09:00",
+          "end": "10:00",
+          "meeting_id": "EXT-2"
+        },
+        {
+          "start": "16:00",
+          "end": "17:00",
+          "meeting_id": "M04"
+        }
+      ]
+    },
+    {
+      "id": "E8",
+      "name": "Ольга Попова",
+      "role": "QA-инженер",
+      "mode": "day_off",
+      "work_hours": null,
+      "lunch_break": null,
+      "busy_slots": []
+    }
+  ],
+  "rooms": [
+    {
+      "id": "R1",
+      "name": "Переговорная «Альфа»",
+      "capacity": 8,
+      "equipment": [
+        "vcs",
+        "screen",
+        "board"
+      ],
+      "busy_slots": [
+        {
+          "start": "10:00",
+          "end": "11:00",
+          "meeting_id": "M01"
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "name": "Переговорная «Бета»",
+      "capacity": 4,
+      "equipment": [
+        "screen",
+        "board"
+      ],
+      "busy_slots": [
+        {
+          "start": "11:00",
+          "end": "12:00",
+          "meeting_id": "M02"
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "name": "Фокус-рум «Гамма»",
+      "capacity": 2,
+      "equipment": [],
+      "busy_slots": [
+        {
+          "start": "14:30",
+          "end": "15:30",
+          "meeting_id": "M03"
+        }
+      ]
+    },
+    {
+      "id": "R4",
+      "name": "Конференц-зал «Омега»",
+      "capacity": 15,
+      "equipment": [
+        "vcs",
+        "projector",
+        "board"
+      ],
+      "busy_slots": [
+        {
+          "start": "16:00",
+          "end": "17:00",
+          "meeting_id": "M04"
+        }
+      ]
+    }
+  ],
+  "existing_meetings": [
+    {
+      "id": "M01",
+      "title": "Утренняя синхронизация отдела",
+      "priority": 3,
+      "start": "10:00",
+      "end": "11:00",
+      "format": "in_person",
+      "room_id": "R1",
+      "participants": [
+        "E1",
+        "E4"
+      ]
+    },
+    {
+      "id": "M02",
+      "title": "Технический разбор API",
+      "priority": 3,
+      "start": "11:00",
+      "end": "12:00",
+      "format": "hybrid",
+      "room_id": "R2",
+      "participants": [
+        "E2",
+        "E5"
+      ]
+    },
+    {
+      "id": "M03",
+      "title": "Ревью макетов лендинга",
+      "priority": 4,
+      "start": "14:30",
+      "end": "15:30",
+      "format": "in_person",
+      "room_id": "R3",
+      "participants": [
+        "E6"
+      ]
+    },
+    {
+      "id": "M04",
+      "title": "Демо-показ заказчику",
+      "priority": 2,
+      "start": "16:00",
+      "end": "17:00",
+      "format": "in_person",
+      "room_id": "R4",
+      "participants": [
+        "E4",
+        "E7"
+      ]
+    }
+  ],
+  "meeting_requests": [
+    {
+      "id": "REQ-1",
+      "title": "Архитектура нового модуля",
+      "priority": 2,
+      "duration_min": 60,
+      "format": "hybrid",
+      "required_equipment": [
+        "board",
+        "vcs"
+      ],
+      "required_participants": [
+        "E1",
+        "E2",
+        "E3",
+        "E4"
+      ],
+      "optional_participants": [
+        "E5"
+      ],
+      "preferred_window": null
+    },
+    {
+      "id": "REQ-2",
+      "title": "Срочный разбор бага на проде",
+      "priority": 1,
+      "duration_min": 30,
+      "format": "online",
+      "required_equipment": [],
+      "required_participants": [
+        "E1",
+        "E2",
+        "E5"
+      ],
+      "optional_participants": [],
+      "preferred_window": [
+        "09:00",
+        "12:30"
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Обсуждение дизайна профиля",
+      "priority": 3,
+      "duration_min": 60,
+      "format": "in_person",
+      "required_equipment": [
+        "screen"
+      ],
+      "required_participants": [
+        "E3",
+        "E4",
+        "E6"
+      ],
+      "optional_participants": [],
+      "preferred_window": null
+    },
+    {
+      "id": "REQ-4",
+      "title": "Кофе-синк по стажировке",
+      "priority": 4,
+      "duration_min": 30,
+      "format": "in_person",
+      "required_equipment": [],
+      "required_participants": [
+        "E1",
+        "E6"
+      ],
+      "optional_participants": [],
+      "preferred_window": [
+        "14:30",
+        "15:00"
+      ]
+    },
+    {
+      "id": "REQ-5",
+      "title": "Планирование релиза с QA",
+      "priority": 2,
+      "duration_min": 60,
+      "format": "hybrid",
+      "required_equipment": [
+        "vcs"
+      ],
+      "required_participants": [
+        "E1",
+        "E7",
+        "E8"
+      ],
+      "optional_participants": [],
+      "preferred_window": null
+    }
+  ]
+}

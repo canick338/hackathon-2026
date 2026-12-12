@@ -1,0 +1,7 @@
+node_modules
+dist
+.git
+.agents
+backend/.runtime
+backend/__pycache__
+*.env
