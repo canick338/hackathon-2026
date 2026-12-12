@@ -16,6 +16,7 @@ import { getMeetingReports, getReportTaskId, startMeetingReport } from './servic
 import { AdminView } from './components/AdminView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { SupportAssistant } from './components/SupportAssistant';
+import { askSupport } from './services/support';
 import { RecordingsView } from './components/RecordingsView';
 import { createRoomInvite, getHostedRoom, getUnscheduledRooms, openHostedRoom, readRoomInvite, saveRoomInvitees } from './services/roomInvites';
 import { MeetingDetails } from './components/MeetingDetails';
@@ -91,6 +92,7 @@ export default function App() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [lastParsedRequest, setLastParsedRequest] = useState(null);
+  const [meetingAnswer, setMeetingAnswer] = useState(null);
   const [diplomatMessage, setDiplomatMessage] = useState('После применения варианта здесь появится текст о запланированных изменениях.');
   const [notifications, setNotifications] = useState([]);
 
@@ -263,6 +265,16 @@ export default function App() {
   };
 
   const handleSubmitAiRequest = async (userText) => {
+    setMeetingAnswer(null);
+    const question = userText.toLowerCase().replaceAll('ё', 'е');
+    const bookingCommand = /^(?:(?:пожалуйста|можешь)[, ]+)?(?:поставь|назначь|запланируй|создай|добавь|организуй)\s+(?:новую\s+)?(?:встреч|созвон|заявк)|^(?:найди|подбери)\s+(?:слот|время)\s+для/u.test(question);
+    const meetingDetails = /(?:на|длительностью)\s+\d+\s*(?:мин|час)/u.test(question) && /(?:с\s+\S+|[eе]\d+|онлайн|гибрид)/u.test(question);
+    const isQuestion = /\?\s*$|^(?:скажи|расскажи|покажи|какие|какой|где|что|как|сравни|почему)(?:\s|$)/u.test(question);
+    if (!bookingCommand && (!meetingDetails || isQuestion)) {
+      setLastParsedRequest(null);
+      setMeetingAnswer(await askSupport(userText, { canManageAccounts }));
+      return;
+    }
     const parsed = SERVER_MODE
       ? await apiRequest('/parse', { method: 'POST', body: { text: userText }, signal: AbortSignal.timeout(15000) })
       : parseAiRequest(userText);
@@ -398,6 +410,11 @@ export default function App() {
   };
 
   const openMeeting = (meeting, view = 'overview') => setOpenedMeeting({ meeting, view });
+  const openMeetingReport = (id) => {
+    const meeting = meetings.find((item) => item.id === id) || reports[id]?.meeting;
+    if (meeting) openMeeting(meeting, 'report');
+    else handleSelectSection('recordings');
+  };
 
   const clearRoomInvite = () => {
     if (readRoomInvite(window.location.href)) {
@@ -632,6 +649,7 @@ export default function App() {
                 active={activeSection === 'support'}
                 canManageAccounts={canManageAccounts}
                 onNavigate={handleSelectSection}
+                onOpenMeetingReport={openMeetingReport}
               />
               <details className="max-w-4xl rounded-xl border border-[#303030] bg-[#222222]">
                 <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Контрольные сценарии расписания</summary>
@@ -651,6 +669,8 @@ export default function App() {
                   inputRef={aiInputRef}
                   onSubmitAiRequest={handleSubmitAiRequest}
                   lastParsedRequest={lastParsedRequest}
+                  meetingAnswer={meetingAnswer}
+                  onOpenMeetingReport={openMeetingReport}
                   onOpenPlanner={() => handleSelectSection('planner')}
                 />
 

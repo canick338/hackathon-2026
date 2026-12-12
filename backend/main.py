@@ -10,7 +10,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -26,7 +26,8 @@ from forum_db import (
     Room, Session, Task, Workspace, boot, new_session, passwords, public_account, token_digest,
 )
 from forum_planner import calculate
-from forum_ai import AssistantUnavailable, parse_meeting, support_answer
+from forum_ai import AssistantUnavailable, analyze_meeting_summary, parse_meeting, support_answer
+from meeting_lookup import lookup_meeting
 
 DATE = FIXTURE["workday"]["date"]
 COOKIE = "forum_session"
@@ -115,6 +116,7 @@ class ImportBody(BaseModel):
 
 class AssistantBody(BaseModel):
     text: str = Field(min_length=1, max_length=600)
+    today: date | None = None
 
 
 class ApplyBody(BaseModel):
@@ -302,12 +304,71 @@ def import_requests(body: ImportBody, _=Depends(require_account)):
         return {"workspace": workspace, "added": len(new), "skipped": len(body.requests) - len(new)}
 
 
+def analyze_lookup(body):
+    result = lookup_meeting(body.text, body.today or date.today())
+    saved = result.pop("analysisContext", None)
+    if saved:
+        try:
+            result["text"] = saved["meeting"] + "\n\n" + analyze_meeting_summary(body.text, saved)
+            result["source"] = "deepseek"
+        except AssistantUnavailable:
+            result["note"] = "Показаны сохранённые итоги. DeepSeek временно недоступен."
+    return result
+
+
 @app.post("/api/support/ask")
 def ask_support(body: AssistantBody, account: Account = Depends(require_account)):
+    question = body.text.lower().replace("ё", "е")
+    asks_how = re.search(r"\bкак\s+(?:добав|загруз|выгруз|скача|получ|созда)|\bгде\s+(?:найти|открыть|находится)", question)
+    asks_about_outcome = re.search(r"что (?:было|обсуждал|решил|согласовал)|о чем говор|чем законч|кто был|договорил|какие решения", question)
+    asks_for_report = re.search(r"итог|резюме|протокол|расшифровк|проанализируй", question) and re.search(r"встреч|созвон", question)
+    if not asks_how and (asks_about_outcome or asks_for_report):
+        return analyze_lookup(body)
+    context = None
+    if re.search(r"расписан|стратег|приоритет|планиров|переговор|задач|заявк|конфликт|сегодня|календар|сравни|анализ|поручен", question):
+        with Session() as db:
+            row = db.get(Workspace, DATE)
+            bookings, requests = row.meetings, row.requests
+            task_items = [task.payload for task in db.scalars(select(Task))]
+        plans = calculate("variants", bookings, requests)
+        strategy_labels = {
+            "priority": "Важные встречи", "max_count": "Больше встреч",
+            "compactness": "Плотный график", "heavy_first": "Сложные встречи",
+        }
+        today = (body.today or date.today()).isoformat()
+        active_tasks = [item for item in task_items if not item.get("done")]
+        active_tasks.sort(key=lambda item: (item.get("priority", 4), item.get("due") or "9999-12-31"))
+        context = {
+            "calendarDate": DATE,
+            "bookedMeetings": len(bookings),
+            "requests": len(requests),
+            "tasks": {
+                "total": len(task_items), "open": len(active_tasks),
+                "overdue": sum(bool(item.get("due")) and item["due"] < today for item in active_tasks),
+                "topPriority": [{"title": item["title"], "priority": item.get("priority"), "due": item.get("due") or None}
+                                for item in active_tasks[:8]],
+            },
+            "variants": [{"strategy": strategy_labels[plan["mode"]], **plan["metrics"],
+                          "unplaced": [{"code": item["request"]["id"], "reason": item["reason"]}
+                                       for item in plan["report"] if not item["meeting"]][:6]}
+                         for plan in plans],
+        }
     try:
-        return {"text": support_answer(body.text, account.role == "manager")}
+        return {"text": support_answer(body.text, account.role == "manager", context), "source": "deepseek"}
     except AssistantUnavailable as error:
+        if context:
+            comparison = "\n".join(f"• {plan['strategy']} — {plan['placed']} из {plan['total']}" for plan in context["variants"])
+            text = f"Планировщик на {DATE}\n{comparison}"
+            if re.search(r"задач|поручен|просроч", question):
+                tasks = context["tasks"]
+                text = f"Открытых задач {tasks['open']}, просроченных {tasks['overdue']}.\n\n{text}"
+            return {"text": text, "note": str(error)}
         raise HTTPException(503, str(error)) from None
+
+
+@app.post("/api/meetings/lookup")
+def meeting_lookup(body: AssistantBody, _=Depends(require_account)):
+    return analyze_lookup(body)
 
 
 @app.post("/api/parse")

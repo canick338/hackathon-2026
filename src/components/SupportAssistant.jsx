@@ -5,7 +5,7 @@ import { askSupport, SUPPORT_TOPICS } from '../services/support';
 
 const suggestions = SUPPORT_TOPICS.filter((topic) => ['recordings', 'tasks', 'conflicts', 'access'].includes(topic.id));
 
-export function SupportAssistant({ active, canManageAccounts, onNavigate }) {
+export function SupportAssistant({ active, canManageAccounts, onNavigate, onOpenMeetingReport }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
@@ -45,9 +45,9 @@ export function SupportAssistant({ active, canManageAccounts, onNavigate }) {
         <div>
           <h1 id="support-chat-title" className="flex items-center gap-2 text-base font-semibold">
             <Bot className="size-5 text-[#A1A1A6]" aria-hidden="true" />
-            Помощник поддержки
+            ИИ-помощник
           </h1>
-          <p className="mt-0.5 text-xs text-[#A1A1A6]">{SERVER_MODE ? 'Помощь по ФОРУМ ERP. Если DeepSeek недоступен, отвечает справка.' : 'Отвечает по локальной справке ФОРУМ ERP.'}</p>
+          <p className="mt-0.5 text-xs text-[#A1A1A6]">{SERVER_MODE ? 'DeepSeek анализирует расписание, задачи и сохранённые итоги встреч.' : 'Отвечает по локальной справке ФОРУМ ERP.'}</p>
         </div>
         {messages.length > 0 && (
           <button
@@ -67,7 +67,7 @@ export function SupportAssistant({ active, canManageAccounts, onNavigate }) {
 
       <div ref={historyRef} role="log" aria-label="История чата поддержки" className="max-h-[52dvh] min-h-28 space-y-3 overflow-y-auto px-4 py-4">
         <p className="max-w-[650px] rounded-xl border border-[#383838] bg-[#1C1C1C] px-3.5 py-2.5 text-sm leading-relaxed text-[#D1D1D6]">
-          Задайте вопрос о работе в ФОРУМ ERP или выберите готовый вопрос.
+          Спросите, какую стратегию расписания выбрать, что решили на встрече или как работать в ФОРУМ ERP.
         </p>
         {messages.map((message) => (
           <div
@@ -77,6 +77,11 @@ export function SupportAssistant({ active, canManageAccounts, onNavigate }) {
             <span className="sr-only">{message.role === 'user' ? 'Вы' : 'Поддержка'}</span>
             <p className="whitespace-pre-wrap break-words">{message.text}</p>
             {message.note && <p className="text-xs text-[#A1A1A6]">{message.note}</p>}
+            {message.meetingId && (
+              <button type="button" onClick={() => onOpenMeetingReport(message.meetingId)} className="font-medium text-[#F5F5F5] underline underline-offset-2 cursor-pointer">
+                Открыть запись и протокол
+              </button>
+            )}
             {message.link && (
               <button
                 type="button"

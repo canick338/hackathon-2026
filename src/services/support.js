@@ -1,4 +1,5 @@
 import { apiRequest, SERVER_MODE } from './serverApi';
+import { localDate } from './analytics';
 
 export const SUPPORT_TOPICS = [
   {
@@ -78,9 +79,9 @@ export async function askSupport(question, context) {
   if (!SERVER_MODE) return fallback;
   try {
     const result = await apiRequest('/support/ask', {
-      method: 'POST', body: { text: question }, signal: AbortSignal.timeout(15000),
+      method: 'POST', body: { text: question, today: localDate() }, signal: AbortSignal.timeout(18000),
     });
-    return { ...fallback, text: result.text };
+    return { ...fallback, ...result, link: result.meetingId ? null : fallback.link };
   } catch {
     return { ...fallback, note: 'Ответ из справки. DeepSeek сейчас недоступен.' };
   }

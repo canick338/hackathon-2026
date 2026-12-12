@@ -3,7 +3,8 @@ import { CalendarDays, ChevronRight, Download, ListChecks, Plus, Upload } from '
 import { FORMAT_LABELS, PRIORITY_META, timeToMinutes } from '../services/api';
 import { buildSchedulePlan, findMeetingOptions, placementKey, STRATEGIES } from '../services/planner';
 import { apiRequest, SERVER_MODE } from '../services/serverApi';
-import { EXAMPLE_REQUESTS, readPlannerJson } from '../services/plannerImport';
+import { EXAMPLE_REQUESTS, parsePlannerDocument, readPlannerRequests, readPlannerScenario } from '../services/plannerImport';
+import scheduleFixture from '../data/schedule_data.json';
 import { downloadBlob } from '../services/reportExport';
 import { PriorityBadge } from './MeetingDetails';
 
@@ -113,6 +114,9 @@ export function PlanningView({ input, onCreateRequest, onImportRequests, onApply
   const [importStatus, setImportStatus] = useState(null);
   const [importing, setImporting] = useState(false);
   const importRef = useRef(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [jsonText, setJsonText] = useState('');
+  const [scenario, setScenario] = useState(null);
   const [expanded, setExpanded] = useState(null);
   const [serverResult, setServerResult] = useState(null);
   const [serverError, setServerError] = useState('');
@@ -142,15 +146,36 @@ export function PlanningView({ input, onCreateRequest, onImportRequests, onApply
   const toNames = (ids) => (ids || []).map((id) => input.employees.find((person) => person.id === id)?.name || id).join(', ');
   const roomName = (id) => input.rooms.find((room) => room.id === id)?.name || 'Онлайн';
 
-  async function importJson(event) {
+  async function loadJsonFile(event) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
+    setImportStatus(null);
+    setScenario(null);
+    setJsonText('');
+    try {
+      if (file.size > 1024 * 1024) throw new Error('Максимальный размер JSON — 1 МБ.');
+      const text = await file.text();
+      parsePlannerDocument(text);
+      setJsonText(text);
+      setImportStatus({ text: `Файл «${file.name}» прочитан. Выберите, что сделать с данными.` });
+    } catch (error) {
+      setImportStatus({ error: true, text: error.message });
+    }
+  }
+
+  async function processJson(preview) {
     setImporting(true);
     setImportStatus(null);
+    setScenario(null);
     try {
-      const rows = await readPlannerJson(file, input);
-      const result = await onImportRequests(rows);
+      const document = parsePlannerDocument(jsonText);
+      if (preview) {
+        const sample = readPlannerScenario(document);
+        setScenario({ sample, plans: STRATEGIES.map(({ id }) => buildSchedulePlan(sample, id)) });
+        return;
+      }
+      const result = await onImportRequests(readPlannerRequests(document, input));
       setImportStatus({ text: `Добавлено заявок: ${result.added}. Уже в планировщике: ${result.skipped}.` });
     } catch (error) {
       setImportStatus({ error: true, text: error.message });
@@ -160,7 +185,7 @@ export function PlanningView({ input, onCreateRequest, onImportRequests, onApply
   }
 
   function downloadExample() {
-    const file = new Blob([JSON.stringify(EXAMPLE_REQUESTS, null, 2)], { type: 'application/json' });
+    const file = new Blob([JSON.stringify({ ...scheduleFixture, ...EXAMPLE_REQUESTS }, null, 2)], { type: 'application/json' });
     downloadBlob(file, 'planner-example.json');
   }
 
@@ -182,15 +207,49 @@ export function PlanningView({ input, onCreateRequest, onImportRequests, onApply
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={downloadExample} className={secondary}><Download className="size-4" aria-hidden="true" /> Пример JSON</button>
-          <input ref={importRef} type="file" accept=".json,application/json" className="hidden" onChange={importJson} />
-          <button type="button" disabled={importing} onClick={() => importRef.current?.click()} className={secondary}>
-            <Upload className="size-4" aria-hidden="true" /> {importing ? 'Импортируем…' : 'Импорт JSON'}
+          <button type="button" aria-expanded={importOpen} onClick={() => setImportOpen(!importOpen)} className={secondary}>
+            <Upload className="size-4" aria-hidden="true" /> Импорт JSON
           </button>
           <button type="button" onClick={() => setFormOpen(!formOpen)} aria-expanded={formOpen} className={primary}>
             <Plus className="size-4" aria-hidden="true" /> Новая заявка
           </button>
         </div>
       </header>
+      {importOpen && (
+        <div className={`${panel} space-y-3 p-4`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="planner-json" className="text-sm font-semibold">Данные для планировщика</label>
+            <input ref={importRef} type="file" accept=".json,application/json,text/plain" className="hidden" onChange={loadJsonFile} />
+            <button type="button" disabled={importing} onClick={() => importRef.current?.click()} className={secondary}>Выбрать файл</button>
+          </div>
+          <textarea id="planner-json" value={jsonText} onChange={(event) => {
+            setJsonText(event.target.value); setImportStatus(null); setScenario(null);
+          }} className={`${field} min-h-28 py-2 font-mono`} spellCheck={false} placeholder="Вставьте JSON или выберите файл" />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={importing || !jsonText.trim()} onClick={() => processJson(true)} className={secondary}>Рассчитать тестовый сценарий</button>
+            <button type="button" disabled={importing || !jsonText.trim()} onClick={() => processJson(false)} className={primary}>Импортировать заявки в календарь</button>
+          </div>
+          <p className="text-xs text-[#A1A1A6]">Тестовый расчёт использует свой рабочий день, сотрудников, комнаты и занятость. Импорт добавляет заявки к общему расписанию.</p>
+        </div>
+      )}
+      {importOpen && scenario && (
+        <section className={`${panel} space-y-3 p-4`} aria-label="Результаты тестового сценария">
+          <h2 className="text-sm font-semibold">Тестовый расчёт · {scenario.sample.workday.date}</h2>
+          {scenario.plans.map((variant) => (
+            <details key={variant.mode} className="rounded-lg border border-[#414145] p-2.5">
+              <summary className="cursor-pointer text-sm">{STRATEGIES.find(({ id }) => id === variant.mode)?.label} · размещено {variant.metrics.placed}/{variant.metrics.total}</summary>
+              <ul className="mt-2 space-y-1.5 text-xs text-[#A1A1A6]">
+                {variant.report.map(({ request, meeting, reason }) => (
+                  <li key={request.id} className="break-words">
+                    <span className="text-[#F5F5F5]">{request.id} · {request.title}</span>
+                    {meeting ? ` · ${meeting.start}–${meeting.end} · ${FORMAT_LABELS[meeting.format]}${meeting.room_id ? ` · ${scenario.sample.rooms.find((room) => room.id === meeting.room_id)?.name}` : ''}` : ` · ${reason}`}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </section>
+      )}
       {importStatus && <p role={importStatus.error ? 'alert' : 'status'} className={`text-xs ${importStatus.error ? 'text-red-400' : 'text-emerald-400'}`}>{importStatus.text}</p>}
       {formOpen && (
         <RequestForm employees={input.employees} rooms={input.rooms} workday={input.workday}

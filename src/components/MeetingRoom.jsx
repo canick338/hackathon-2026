@@ -198,9 +198,13 @@ export function MeetingRoom({ meeting, employees, inviteUrl, initialInvitees = m
       liveRoomRef.current = null;
       if (mountedRef.current) {
         const message = connectError.message || '';
-        setIssue(/timed out|could not establish signal|connection refused/i.test(message)
-          ? 'Не удалось связаться с сервером созвонов. На телефоне проверьте общую Wi-Fi сеть и доверие к сертификату стенда.'
-          : message || 'Не удалось подключиться к созвону.');
+        let description = message || 'Не удалось подключиться к созвону.';
+        if (/peer.?connection|ice connection|media connection|failed to establish.*pc/i.test(message)) {
+          description = 'Сервер комнаты ответил, но WebRTC не смог подключить звук и видео. Проверьте прямой доступ в общей сети к UDP 7882 или TCP 7881.';
+        } else if (/timed out|could not establish signal|connection refused|websocket/i.test(message)) {
+          description = 'Не удалось открыть WebSocket комнаты. Проверьте, что HTTPS-адрес стенда открывается без ошибки сертификата и локальный адрес идёт напрямую.';
+        }
+        setIssue(description);
       }
     } finally {
       if (mountedRef.current) setConnecting(false);

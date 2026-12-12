@@ -6,6 +6,8 @@ export function AiControls({
   inputRef,
   onSubmitAiRequest,
   lastParsedRequest,
+  meetingAnswer,
+  onOpenMeetingReport,
   onOpenPlanner,
 }) {
   const [text, setText] = useState('');
@@ -42,7 +44,7 @@ export function AiControls({
           <div className="relative flex-1 flex items-center bg-[#181818] border border-[#2E2E2E] focus-within:border-[#6E6E74] rounded-xl px-3 py-2 transition-colors">
             <Sparkles className="w-4 h-4 text-[#98989D] shrink-0 mr-2.5" aria-hidden="true" />
             <label htmlFor="ai-request-input" className="sr-only">
-              Опишите встречу текстом
+              Опишите встречу или задайте вопрос
             </label>
             <input
               ref={inputRef}
@@ -51,7 +53,7 @@ export function AiControls({
               value={text}
               maxLength={600}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Опишите встречу текстом (например: Срочный созвон по инциденту с Алексеем, Марией и Игорем на 30 мин)..."
+              placeholder="Опишите новую встречу или спросите, что было на прошедшей…"
               className="w-full bg-transparent text-[13px] text-[#F5F5F5] placeholder:text-[#78787D] focus:outline-none"
             />
           </div>
@@ -70,6 +72,17 @@ export function AiControls({
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <p role="alert" className="text-amber-300">{error}</p>
             <button type="button" onClick={onOpenPlanner} className="underline underline-offset-2 cursor-pointer">Открыть планировщик</button>
+          </div>
+        )}
+        {meetingAnswer && (
+          <div className="mt-2 space-y-2 rounded-lg border border-[#414145] bg-[#181818] px-3 py-2.5 text-sm" role="status">
+            <p className="whitespace-pre-wrap">{meetingAnswer.text}</p>
+            {meetingAnswer.note && <p className="text-xs text-[#A1A1A6]">{meetingAnswer.note}</p>}
+            {meetingAnswer.meetingId && (
+              <button type="button" onClick={() => onOpenMeetingReport(meetingAnswer.meetingId)} className="text-xs underline underline-offset-2 cursor-pointer">
+                Открыть запись и протокол
+              </button>
+            )}
           </div>
         )}
         {/* Quick examples + Parsed Tags Result */}
