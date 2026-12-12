@@ -1,4 +1,5 @@
 import json
+import time
 from copy import deepcopy
 from typing import Dict, List, Optional, Tuple
 
@@ -14,7 +15,9 @@ def idx_to_time(idx: int) -> str:
 
 
 class HeuristicScheduler:
-    def __init__(self, data: dict):
+    def __init__(self, data: dict, mode: str = "priority"):
+        self.raw_data = data
+        self.mode = mode
         self.workday = data["workday"]
         self.total_slots = time_to_idx(self.workday["end"]) - time_to_idx(self.workday["start"])
         self.employees = {e["id"]: deepcopy(e) for e in data["employees"]}
@@ -117,11 +120,13 @@ class HeuristicScheduler:
 
         score += len(opt_avail) * 15
 
+        # Усиленный вес за отсутствие дыр в режиме compactness
+        adj_bonus = 35 if self.mode == "compactness" else 5
         for pid in req["required_participants"]:
             if start_idx > 0 and self.emp_busy[pid][start_idx - 1]:
-                score += 5
+                score += adj_bonus
             if (start_idx + dur_slots) < self.total_slots and self.emp_busy[pid][start_idx + dur_slots]:
-                score += 5
+                score += adj_bonus
         return score
 
     def find_best_slot(
@@ -220,36 +225,43 @@ class HeuristicScheduler:
 
         return options[:3]
 
-    def solve(self):
-        sorted_reqs = sorted(
-            self.requests,
-            key=lambda r: (r["priority"], self._count_available_slots(r), -r["duration_min"]),
-        )
+    def _get_sort_key(self, req: dict):
+        if self.mode == "priority":
+            return (req["priority"], self._count_available_slots(req), -req["duration_min"])
+        elif self.mode == "max_count":
+            return (req["duration_min"], len(req["required_participants"]), req["priority"])
+        elif self.mode == "compactness":
+            return (self._count_available_slots(req), req["priority"], -req["duration_min"])
+        elif self.mode == "heavy_first":
+            return (-req["duration_min"], -len(req["required_participants"]), req["priority"])
+        return (req["priority"],)
 
-        print("=" * 70)
-        print(f"ОТЧЁТ ПО ОБРАБОТКЕ ЗАЯВОК (Дата: {self.workday['date']})")
-        print("=" * 70)
+    def build_schedule(self) -> dict:
+        t0 = time.perf_counter()
+        sorted_reqs = sorted(self.requests, key=self._get_sort_key)
+        report = []
 
         for req in sorted_reqs:
             slot = self.find_best_slot(req)
             if slot:
                 room_name = self.rooms[slot["room_id"]]["name"] if slot["room_id"] else "Онлайн"
-                print(f"[УСПЕХ] {req['id']} | {req['title']} (Приоритет: {req['priority']})")
-                print(f"   -> Время: {slot['start']}–{slot['end']} | Формат: {slot['format']} | Комната: {room_name}")
-                print(f"   -> Участники: {', '.join(slot['participants'])} (Балл: {slot['score']})\n")
-
-                self.scheduled.append(
-                    {
-                        "id": req["id"],
-                        "title": req["title"],
-                        "priority": req["priority"],
-                        "start": slot["start"],
-                        "end": slot["end"],
-                        "format": slot["format"],
-                        "room_id": slot["room_id"],
-                        "participants": slot["participants"],
-                    }
-                )
+                report.append({
+                    "status": "scheduled",
+                    "id": req["id"],
+                    "title": req["title"],
+                    "priority": req["priority"],
+                    "info": f"{slot['start']}–{slot['end']} | {slot['format']} | {room_name} | Участники: {', '.join(slot['participants'])}"
+                })
+                self.scheduled.append({
+                    "id": req["id"],
+                    "title": req["title"],
+                    "priority": req["priority"],
+                    "start": slot["start"],
+                    "end": slot["end"],
+                    "format": slot["format"],
+                    "room_id": slot["room_id"],
+                    "participants": slot["participants"],
+                })
                 for i in range(time_to_idx(slot["start"]), time_to_idx(slot["end"])):
                     for pid in slot["participants"]:
                         self.emp_busy[pid][i] = True
@@ -258,24 +270,184 @@ class HeuristicScheduler:
             else:
                 _, reasons = self._check_format(req["format"], req["required_participants"])
                 reason_str = "; ".join(reasons) if reasons else "Нет свободного окна для всех участников и переговорки"
-                print(f"[КОНФЛИКТ] {req['id']} | {req['title']} (Приоритет: {req['priority']})")
-                print(f"   -> Причина: {reason_str}")
-                print("   -> Предлагаемые компромиссы:")
-                for idx, comp in enumerate(self.get_compromises(req), 1):
-                    print(f"      {idx}. {comp}")
-                print()
+                report.append({
+                    "status": "conflict",
+                    "id": req["id"],
+                    "title": req["title"],
+                    "priority": req["priority"],
+                    "reason": reason_str,
+                    "compromises": self.get_compromises(req)
+                })
 
-        print("=" * 70)
-        print("ИТОГОВОЕ РАСПИСАНИЕ ДНЯ (ХРОНОЛОГИЧЕСКИ)")
-        print("=" * 70)
-        for m in sorted(self.scheduled, key=lambda x: x["start"]):
-            r_name = self.rooms[m["room_id"]]["name"] if m["room_id"] else "Онлайн"
-            print(f"{m['start']}–{m['end']} | [{m['id']}] {m['title']:<32} | {r_name:<22} | Участники: {', '.join(m['participants'])}")
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        metrics = self._calculate_metrics(elapsed_ms)
+        return {
+            "report": report,
+            "schedule": sorted(self.scheduled, key=lambda x: x["start"]),
+            "metrics": metrics
+        }
+
+    def _calculate_metrics(self, elapsed_ms: float) -> dict:
+        total_reqs = len(self.requests)
+        placed_reqs = len(self.scheduled) - len(self.raw_data["existing_meetings"])
+        success_rate = (placed_reqs / total_reqs * 100) if total_reqs else 0
+
+        high_prio_total = sum(1 for r in self.requests if r["priority"] in (1, 2))
+        existing_ids = {m["id"] for m in self.raw_data["existing_meetings"]}
+        high_prio_placed = sum(
+            1 for m in self.scheduled if m["id"] not in existing_ids and m["priority"] in (1, 2)
+        )
+        high_prio_rate = (high_prio_placed / high_prio_total * 100) if high_prio_total else 100
+
+        gaps = 0
+        for eid, busy_list in self.emp_busy.items():
+            if self.employees[eid]["mode"] == "day_off":
+                continue
+            for i in range(1, self.total_slots - 1):
+                if not busy_list[i] and busy_list[i - 1] and busy_list[i + 1]:
+                    gaps += 1
+
+        total_room_slots = len(self.rooms) * self.total_slots
+        busy_room_slots = sum(sum(slots) for slots in self.room_busy.values())
+        room_util = (busy_room_slots / total_room_slots * 100) if total_room_slots else 0
+
+        return {
+            "placed": placed_reqs,
+            "total": total_reqs,
+            "success_rate": success_rate,
+            "high_prio_placed": high_prio_placed,
+            "high_prio_total": high_prio_total,
+            "high_prio_rate": high_prio_rate,
+            "gaps": gaps,
+            "room_util": room_util,
+            "elapsed_ms": elapsed_ms
+        }
+
+
+def run_all_optima(data: dict):
+    optima_configs = [
+        (
+            "priority",
+            "ОПТИМУМ №1: УПОР НА МАКСИМАЛЬНЫЙ ПРИОРИТЕТ (Priority + MRV)",
+            "Защищает критически важные встречи (приоритет 1-2) и людей с самым узким окном."
+        ),
+        (
+            "max_count",
+            "ОПТИМУМ №2: УПОР НА МАКСИМАЛЬНОЕ КОЛИЧЕСТВО ВСТРЕЧ (Max Count)",
+            "Сначала ставит короткие и лёгкие созвоны, чтобы забить максимум заявок по количеству."
+        ),
+        (
+            "compactness",
+            "ОПТИМУМ №3: УПОР НА ПЛОТНОСТЬ ГРАФИКА БЕЗ ДЫР (Compactness Focus)",
+            "Минимизирует пустые 30-минутные разрывы между встречами у сотрудников."
+        ),
+        (
+            "heavy_first",
+            "ОПТИМУМ №4: УПОР НА СЛОЖНЫЕ И МАССОВЫЕ ВСТРЕЧИ (Heavy First)",
+            "В первую очередь бронирует комнаты под самые длинные встречи с большим числом людей."
+        ),
+    ]
+
+    summary = []
+    print("\n" + "#" * 80)
+    print(f"ГЕНЕРАЦИЯ НЕСКОЛЬКИХ ОПТИМУМОВ РАСПИСАНИЯ (Дата: {data['workday']['date']})")
+    print("#" * 80)
+
+    for mode, title, desc in optima_configs:
+        scheduler = HeuristicScheduler(data, mode=mode)
+        res = scheduler.build_schedule()
+        m = res["metrics"]
+        summary.append((title, m))
+
+        print("\n" + "=" * 80)
+        print(title)
+        print(f"За что отвечает: {desc}")
+        print("=" * 80)
+
+        print("МЕТРИКИ ЭТОГО ВАРИАНТА:")
+        print(f"  • Размещено заявок:        {m['placed']} из {m['total']} ({m['success_rate']:.1f}%)")
+        print(f"  • Важные (приоритет 1-2):  {m['high_prio_placed']} из {m['high_prio_total']} ({m['high_prio_rate']:.1f}%)")
+        print(f"  • Дыры в графике (30 мин): {m['gaps']} шт.")
+        print(f"  • Загрузка переговорок:    {m['room_util']:.1f}%")
+        print(f"  • Время расчёта:           {m['elapsed_ms']:.2f} мс\n")
+
+        print("РАЗБОР ЗАЯВОК:")
+        for item in res["report"]:
+            if item["status"] == "scheduled":
+                print(f"  [УСПЕХ]    {item['id']} ({item['title']}, приор. {item['priority']}) -> {item['info']}")
+            else:
+                print(f"  [КОНФЛИКТ] {item['id']} ({item['title']}, приор. {item['priority']}) -> {item['reason']}")
+                for idx, comp in enumerate(item["compromises"], 1):
+                    print(f"             Компромисс {idx}: {comp}")
+
+        print("\nИТОГОВАЯ СЕТКА ДНЯ ДЛЯ ЭТОГО ОПТИМУМА:")
+        for s in res["schedule"]:
+            r_name = scheduler.rooms[s["room_id"]]["name"] if s["room_id"] else "Онлайн"
+            print(f"  {s['start']}–{s['end']} | [{s['id']}] {s['title']:<32} | {r_name:<22} | {', '.join(s['participants'])}")
+
+    print("\n" + "#" * 80)
+    print("СВОДНАЯ ТАБЛИЦА СРАВНЕНИЯ ВСЕХ ОПТИМУМОВ")
+    print("#" * 80)
+    for title, m in summary:
+        short_name = title.split(":")[0]
+        print(
+            f"{short_name:<12} | Всего: {m['placed']}/{m['total']} ({m['success_rate']:>5.1f}%) | "
+            f"Важные (1-2): {m['high_prio_placed']}/{m['high_prio_total']} | "
+            f"Дыры: {m['gaps']} | Комнаты: {m['room_util']:>4.1f}%"
+        )
+
+
+def input_new_request(next_num: int) -> dict:
+    print("\n--- ДОБАВЛЕНИЕ НОВОЙ ЗАЯВКИ ---")
+    title = input("1. Название встречи: ").strip() or f"Новая встреча {next_num}"
+    prio_raw = input("2. Приоритет (1 - критический .. 4 - низкий) [2]: ").strip()
+    priority = int(prio_raw) if prio_raw.isdigit() else 2
+
+    dur_raw = input("3. Длительность в минутах (30, 60, 90...) [60]: ").strip()
+    duration_min = int(dur_raw) if dur_raw.isdigit() else 60
+
+    fmt = input("4. Формат (in_person / hybrid / online) [online]: ").strip() or "online"
+    eq_raw = input("5. Оборудование через запятую (vcs, screen, projector, board или Enter): ").strip()
+    required_equipment = [x.strip() for x in eq_raw.split(",") if x.strip()]
+
+    req_raw = input("6. Обязательные участники через запятую (например, E1, E2): ").strip()
+    required_participants = [x.strip() for x in req_raw.split(",") if x.strip()]
+
+    opt_raw = input("7. Необязательные участники через запятую (или Enter): ").strip()
+    optional_participants = [x.strip() for x in opt_raw.split(",") if x.strip()]
+
+    win_raw = input("8. Желаемое окно времени (например, 10:00-12:00 или Enter): ").strip()
+    preferred_window = None
+    if "-" in win_raw:
+        parts = [x.strip() for x in win_raw.split("-")]
+        if len(parts) == 2:
+            preferred_window = parts
+
+    return {
+        "id": f"REQ-{next_num}",
+        "title": title,
+        "priority": priority,
+        "duration_min": duration_min,
+        "format": fmt,
+        "required_equipment": required_equipment,
+        "required_participants": required_participants,
+        "optional_participants": optional_participants,
+        "preferred_window": preferred_window,
+    }
 
 
 if __name__ == "__main__":
-    with open("schedule_data__bg8X2.json", "r", encoding="utf-8") as f:
+    with open("schedule_data.json", "r", encoding="utf-8") as f:
         schedule_data = json.load(f)
 
-    scheduler = HeuristicScheduler(schedule_data)
-    scheduler.solve()
+    run_all_optima(schedule_data)
+
+    while True:
+        ans = input("\nДобавить новую заявку и пересчитать все оптимумы? (y/n): ").strip().lower()
+        if ans != "y":
+            break
+        next_id = len(schedule_data["meeting_requests"]) + 1
+        new_req = input_new_request(next_id)
+        schedule_data["meeting_requests"].append(new_req)
+        run_all_optima(schedule_data)
+
