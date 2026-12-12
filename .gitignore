@@ -2,11 +2,13 @@
 .env
 .env.*
 !.env.example
+!.env.*.example
 *.pem
 *.key
 
 # OS
 .DS_Store
+._*
 Thumbs.db
 desktop.ini
 
@@ -20,15 +22,24 @@ desktop.ini
 
 # Node / JS / TS
 node_modules/
+.pnpm-store/
+.yarn/unplugged/
+.yarn/install-state.gz
 npm-debug.log*
 yarn-debug.log*
+yarn-error.log*
 pnpm-debug.log*
 dist/
 build/
 .next/
 .nuxt/
+.output/
 .vite/
 .turbo/
+.parcel-cache/
+.svelte-kit/
+.eslintcache
+*.tsbuildinfo
 
 # Python
 __pycache__/
@@ -36,24 +47,57 @@ __pycache__/
 .venv/
 venv/
 env/
+*.egg-info/
+*.egg
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.hypothesis/
+.tox/
+.nox/
+.ipynb_checkpoints/
+
+# Test Coverage
+.coverage
+.coverage.*
+coverage/
+coverage.xml
+htmlcov/
+
+# Local SQLite
+/local.db
+/local.db-*
+/local.sqlite3
+/local.sqlite3-*
+
+# Local Docker Compose Overrides
+compose.local.yaml
+compose.local.yml
+docker-compose.local.yaml
+docker-compose.local.yml
 
 # .NET / C#
 bin/
 obj/
 *.user
 *.suo
+*.rsuser
 .vs/
+TestResults/
 
 # Java / Gradle / Maven
 target/
 .gradle/
 *.class
 *.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+!**/.mvn/wrapper/maven-wrapper.jar
 
 # Logs & Temp
 *.log
+*.log.*
+*.pid
+*.tmp
 logs/
 tmp/
 temp/
