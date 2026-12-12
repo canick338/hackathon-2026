@@ -14,6 +14,13 @@ def idx_to_time(idx: int) -> str:
     return f"{total_min // 60:02d}:{total_min % 60:02d}"
 
 
+def calc_dur_slots(duration_min: int) -> int:
+    """Округляет длительность вверх до целого числа 30-минутных слотов (минимум 1)."""
+    if duration_min <= 0:
+        return 1
+    return (duration_min + 29) // 30
+
+
 class HeuristicScheduler:
     def __init__(self, data: dict, mode: str = "priority"):
         self.raw_data = data
@@ -33,37 +40,80 @@ class HeuristicScheduler:
 
     def _init_occupancy(self):
         for eid, emp in self.employees.items():
-            if emp["mode"] == "day_off" or not emp["work_hours"]:
+            if emp["mode"] == "day_off" or not emp.get("work_hours"):
                 self.emp_busy[eid] = [True] * self.total_slots
                 continue
 
-            w_start = time_to_idx(emp["work_hours"][0])
-            w_end = time_to_idx(emp["work_hours"][1])
+            w_start = max(0, time_to_idx(emp["work_hours"][0]))
+            w_end = min(self.total_slots, time_to_idx(emp["work_hours"][1]))
             for i in range(self.total_slots):
                 if i < w_start or i >= w_end:
                     self.emp_busy[eid][i] = True
 
-            if emp["lunch_break"]:
-                l_start = time_to_idx(emp["lunch_break"][0])
-                l_end = time_to_idx(emp["lunch_break"][1])
+            if emp.get("lunch_break"):
+                l_start = max(0, time_to_idx(emp["lunch_break"][0]))
+                l_end = min(self.total_slots, time_to_idx(emp["lunch_break"][1]))
                 for i in range(l_start, l_end):
                     self.emp_busy[eid][i] = True
 
             for b in emp.get("busy_slots", []):
-                for i in range(time_to_idx(b["start"]), time_to_idx(b["end"])):
+                b_start = max(0, time_to_idx(b["start"]))
+                b_end = min(self.total_slots, time_to_idx(b["end"]))
+                for i in range(b_start, b_end):
                     self.emp_busy[eid][i] = True
 
         for rid, room in self.rooms.items():
             for b in room.get("busy_slots", []):
-                for i in range(time_to_idx(b["start"]), time_to_idx(b["end"])):
+                b_start = max(0, time_to_idx(b["start"]))
+                b_end = min(self.total_slots, time_to_idx(b["end"]))
+                for i in range(b_start, b_end):
                     self.room_busy[rid][i] = True
 
         for m in self.scheduled:
-            for i in range(time_to_idx(m["start"]), time_to_idx(m["end"])):
+            m_start = max(0, time_to_idx(m["start"]))
+            m_end = min(self.total_slots, time_to_idx(m["end"]))
+            for i in range(m_start, m_end):
                 self.slot_meetings[i].append(m)
 
+    def _validate_request(self, req: dict) -> Tuple[bool, str]:
+        """Проверяет крайние случаи заявки: 0 участников, неизвестные ID, невалидная длительность."""
+        req_parts = req.get("required_participants", [])
+        if not req_parts:
+            return False, "Не указаны обязательные участники (0 человек в заявке)."
+
+        unknown_req = [pid for pid in req_parts if pid not in self.employees]
+        if unknown_req:
+            return False, f"Неизвестные ID обязательных участников: {', '.join(unknown_req)}."
+
+        dur_min = req.get("duration_min", 0)
+        if dur_min <= 0:
+            return False, f"Некорректная длительность встречи ({dur_min} мин)."
+
+        dur_slots = calc_dur_slots(dur_min)
+        if dur_slots > self.total_slots:
+            return False, f"Длительность встречи ({dur_min} мин) превышает весь рабочий день ({self.total_slots * 30} мин)."
+
+        fmt = req.get("format", "online")
+        if fmt not in ("in_person", "hybrid", "online"):
+            return False, f"Неизвестный формат встречи: '{fmt}'."
+
+        if req.get("preferred_window"):
+            win = req["preferred_window"]
+            if len(win) != 2 or time_to_idx(win[0]) >= time_to_idx(win[1]):
+                return False, f"Некорректное желаемое окно времени: {win}."
+
+        return True, ""
+
+    def _filter_valid_optional(self, opt_parts: List[str]) -> List[str]:
+        """Отсеивает несуществующие ID из необязательных участников."""
+        return [oid for oid in opt_parts if oid in self.employees]
+
     def _count_available_slots(self, req: dict) -> int:
-        dur_slots = req["duration_min"] // 30
+        valid, _ = self._validate_request(req)
+        if not valid:
+            return 0
+
+        dur_slots = calc_dur_slots(req["duration_min"])
         count = 0
         for start_idx in range(self.total_slots - dur_slots + 1):
             if req.get("preferred_window"):
@@ -82,6 +132,9 @@ class HeuristicScheduler:
     def _check_format(self, fmt: str, participants: List[str]) -> Tuple[bool, List[str]]:
         reasons = []
         for pid in participants:
+            if pid not in self.employees:
+                reasons.append(f"Сотрудник {pid} не найден в базе")
+                continue
             emp = self.employees[pid]
             if emp["mode"] == "day_off":
                 reasons.append(f"{emp['name']} ({pid}) в отпуске (day_off)")
@@ -91,11 +144,16 @@ class HeuristicScheduler:
 
     def _find_rooms(
         self, start_idx: int, dur_slots: int, fmt: str, req_eq: List[str], participants: List[str]
-    ) -> List[Optional[str]]:
+    ) -> Tuple[List[Optional[str]], str]:
+        """Возвращает (список подходящих комнат, итоговый формат)."""
         if fmt == "online":
-            return [None]
+            return [None], "online"
 
         offline_cnt = sum(1 for pid in participants if self.employees[pid]["mode"] == "office")
+        # Крайний случай: гибрид, где все участники на удалёнке -> переводим в online без комнаты
+        if fmt == "hybrid" and offline_cnt == 0:
+            return [None], "online"
+
         valid = []
         for rid, room in self.rooms.items():
             if room["capacity"] < offline_cnt:
@@ -106,7 +164,7 @@ class HeuristicScheduler:
                 valid.append(rid)
 
         valid.sort(key=lambda r: self.rooms[r]["capacity"])
-        return valid
+        return valid, fmt
 
     def _score_slot(self, start_idx: int, dur_slots: int, req: dict, opt_avail: List[str]) -> int:
         score = 100
@@ -120,7 +178,6 @@ class HeuristicScheduler:
 
         score += len(opt_avail) * 15
 
-        # Усиленный вес за отсутствие дыр в режиме compactness
         adj_bonus = 35 if self.mode == "compactness" else 5
         for pid in req["required_participants"]:
             if start_idx > 0 and self.emp_busy[pid][start_idx - 1]:
@@ -138,12 +195,18 @@ class HeuristicScheduler:
     ) -> Optional[dict]:
         fmt = override_fmt or req["format"]
         parts = override_parts if override_parts is not None else req["required_participants"]
-        dur_slots = req["duration_min"] // 30
+        if not parts:
+            return None
+
+        dur_slots = calc_dur_slots(req["duration_min"])
+        if dur_slots > self.total_slots:
+            return None
 
         ok, _ = self._check_format(fmt, parts)
         if not ok:
             return None
 
+        valid_opt = self._filter_valid_optional(req.get("optional_participants", []))
         best = None
         best_score = -(10**9)
 
@@ -161,7 +224,7 @@ class HeuristicScheduler:
             ):
                 continue
 
-            rooms = self._find_rooms(
+            rooms, effective_fmt = self._find_rooms(
                 start_idx, dur_slots, fmt, req.get("required_equipment", []), parts
             )
             if not rooms:
@@ -169,7 +232,7 @@ class HeuristicScheduler:
 
             opt_avail = [
                 oid
-                for oid in req.get("optional_participants", [])
+                for oid in valid_opt
                 if all(not self.emp_busy[oid][i] for i in range(start_idx, start_idx + dur_slots))
             ]
 
@@ -179,21 +242,87 @@ class HeuristicScheduler:
                 best = {
                     "start": idx_to_time(start_idx),
                     "end": idx_to_time(start_idx + dur_slots),
-                    "format": fmt,
+                    "format": effective_fmt,
                     "room_id": rooms[0],
                     "participants": parts + opt_avail,
                     "score": score,
                 }
         return best
 
+    def _can_preempt_at(self, req: dict, start_idx: int, dur_slots: int) -> Tuple[bool, List[dict], Optional[str]]:
+        """Проверяет, можно ли вытеснить встречи в интервале и хватит ли ресурсов для текущей заявки."""
+        victims = []
+        for i in range(start_idx, start_idx + dur_slots):
+            for m in self.slot_meetings[i]:
+                if m not in victims:
+                    victims.append(m)
+
+        if not victims or not all(v["priority"] > req["priority"] for v in victims):
+            return False, [], None
+
+        victim_ids = {v["id"] for v in victims}
+        parts = req["required_participants"]
+
+        ok_fmt, _ = self._check_format(req["format"], parts)
+        if not ok_fmt:
+            return False, [], None
+
+        # Проверяем, что все участники свободны от обедов/нерабочих часов и других НЕвытесняемых встреч
+        for pid in parts:
+            emp = self.employees[pid]
+            if emp["mode"] == "day_off" or not emp.get("work_hours"):
+                return False, [], None
+            w_start = time_to_idx(emp["work_hours"][0])
+            w_end = time_to_idx(emp["work_hours"][1])
+            if start_idx < w_start or (start_idx + dur_slots) > w_end:
+                return False, [], None
+            if emp.get("lunch_break"):
+                l_start = time_to_idx(emp["lunch_break"][0])
+                l_end = time_to_idx(emp["lunch_break"][1])
+                if not (start_idx + dur_slots <= l_start or start_idx >= l_end):
+                    return False, [], None
+
+            for i in range(start_idx, start_idx + dur_slots):
+                if self.emp_busy[pid][i]:
+                    # Занят, но не вытесняемой встречей -> нельзя
+                    if not any(pid in m["participants"] and m["id"] in victim_ids for m in self.slot_meetings[i]):
+                        return False, [], None
+
+        # Проверяем наличие подходящей комнаты (учитывая комнаты, освобождающиеся от жертв)
+        if req["format"] == "online":
+            return True, victims, None
+
+        offline_cnt = sum(1 for pid in parts if self.employees[pid]["mode"] == "office")
+        if req["format"] == "hybrid" and offline_cnt == 0:
+            return True, victims, None
+
+        freed_rooms = {v["room_id"] for v in victims if v.get("room_id")}
+        for rid, room in sorted(self.rooms.items(), key=lambda x: x[1]["capacity"]):
+            if room["capacity"] < offline_cnt:
+                continue
+            if not set(req.get("required_equipment", [])).issubset(set(room["equipment"])):
+                continue
+            room_ok = True
+            for i in range(start_idx, start_idx + dur_slots):
+                if self.room_busy[rid][i]:
+                    if not (rid in freed_rooms and any(m.get("room_id") == rid and m["id"] in victim_ids for m in self.slot_meetings[i])):
+                        room_ok = False
+                        break
+            if room_ok:
+                return True, victims, rid
+
+        return False, [], None
+
     def get_compromises(self, req: dict) -> List[str]:
         options = []
 
+        # 1. Сдвиг времени за пределы preferred_window
         if req.get("preferred_window"):
             alt = self.find_best_slot(req, ignore_window=True)
             if alt:
                 options.append(f"Сдвинуть время на {alt['start']}–{alt['end']} (вне желаемого окна).")
 
+        # 2. Смена формата (in_person -> hybrid -> online)
         if req["format"] in ["in_person", "hybrid"]:
             for afmt in (["hybrid", "online"] if req["format"] == "in_person" else ["online"]):
                 alt = self.find_best_slot(req, override_fmt=afmt, ignore_window=True)
@@ -202,6 +331,7 @@ class HeuristicScheduler:
                     options.append(f"Сменить формат на '{afmt}' ({alt['start']}–{alt['end']}, {r_name}).")
                     break
 
+        # 3. Проведение без одного из участников
         for pid in req["required_participants"]:
             reduced = [p for p in req["required_participants"] if p != pid]
             if not reduced:
@@ -211,30 +341,31 @@ class HeuristicScheduler:
                 emp = self.employees[pid]
                 options.append(f"Провести без {emp['name']} ({pid}) в {alt['start']}–{alt['end']}.")
 
-        dur_slots = req["duration_min"] // 30
-        for start_idx in range(self.total_slots - dur_slots + 1):
-            victims = []
-            for i in range(start_idx, start_idx + dur_slots):
-                for m in self.slot_meetings[i]:
-                    if m not in victims:
-                        victims.append(m)
-            if victims and all(v["priority"] > req["priority"] for v in victims):
-                v_names = ", ".join(f"{v['id']} («{v['title']}», приор. {v['priority']})" for v in victims)
-                options.append(f"Вытеснить {v_names} и занять слот {idx_to_time(start_idx)}–{idx_to_time(start_idx + dur_slots)}.")
-                break
+        # 4. Безопасное вытеснение менее приоритетной встречи
+        dur_slots = calc_dur_slots(req["duration_min"])
+        if dur_slots <= self.total_slots:
+            for start_idx in range(self.total_slots - dur_slots + 1):
+                can_do, victims, room_id = self._can_preempt_at(req, start_idx, dur_slots)
+                if can_do:
+                    v_names = ", ".join(f"{v['id']} («{v['title']}», приор. {v['priority']})" for v in victims)
+                    r_txt = f", комната {self.rooms[room_id]['name']}" if room_id else ""
+                    options.append(
+                        f"Вытеснить {v_names} и занять слот {idx_to_time(start_idx)}–{idx_to_time(start_idx + dur_slots)}{r_txt}."
+                    )
+                    break
 
         return options[:3]
 
     def _get_sort_key(self, req: dict):
         if self.mode == "priority":
-            return (req["priority"], self._count_available_slots(req), -req["duration_min"])
+            return (req.get("priority", 4), self._count_available_slots(req), -req.get("duration_min", 0))
         elif self.mode == "max_count":
-            return (req["duration_min"], len(req["required_participants"]), req["priority"])
+            return (req.get("duration_min", 0), len(req.get("required_participants", [])), req.get("priority", 4))
         elif self.mode == "compactness":
-            return (self._count_available_slots(req), req["priority"], -req["duration_min"])
+            return (self._count_available_slots(req), req.get("priority", 4), -req.get("duration_min", 0))
         elif self.mode == "heavy_first":
-            return (-req["duration_min"], -len(req["required_participants"]), req["priority"])
-        return (req["priority"],)
+            return (-req.get("duration_min", 0), -len(req.get("required_participants", [])), req.get("priority", 4))
+        return (req.get("priority", 4),)
 
     def build_schedule(self) -> dict:
         t0 = time.perf_counter()
@@ -242,6 +373,18 @@ class HeuristicScheduler:
         report = []
 
         for req in sorted_reqs:
+            is_valid, err_msg = self._validate_request(req)
+            if not is_valid:
+                report.append({
+                    "status": "invalid",
+                    "id": req.get("id", "UNKNOWN"),
+                    "title": req.get("title", "Без названия"),
+                    "priority": req.get("priority", 4),
+                    "reason": f"Некорректная заявка: {err_msg}",
+                    "compromises": []
+                })
+                continue
+
             slot = self.find_best_slot(req)
             if slot:
                 room_name = self.rooms[slot["room_id"]]["name"] if slot["room_id"] else "Онлайн"
@@ -252,7 +395,7 @@ class HeuristicScheduler:
                     "priority": req["priority"],
                     "info": f"{slot['start']}–{slot['end']} | {slot['format']} | {room_name} | Участники: {', '.join(slot['participants'])}"
                 })
-                self.scheduled.append({
+                meeting_obj = {
                     "id": req["id"],
                     "title": req["title"],
                     "priority": req["priority"],
@@ -261,8 +404,10 @@ class HeuristicScheduler:
                     "format": slot["format"],
                     "room_id": slot["room_id"],
                     "participants": slot["participants"],
-                })
+                }
+                self.scheduled.append(meeting_obj)
                 for i in range(time_to_idx(slot["start"]), time_to_idx(slot["end"])):
+                    self.slot_meetings[i].append(meeting_obj)
                     for pid in slot["participants"]:
                         self.emp_busy[pid][i] = True
                     if slot["room_id"]:
@@ -292,10 +437,10 @@ class HeuristicScheduler:
         placed_reqs = len(self.scheduled) - len(self.raw_data["existing_meetings"])
         success_rate = (placed_reqs / total_reqs * 100) if total_reqs else 0
 
-        high_prio_total = sum(1 for r in self.requests if r["priority"] in (1, 2))
+        high_prio_total = sum(1 for r in self.requests if r.get("priority") in (1, 2))
         existing_ids = {m["id"] for m in self.raw_data["existing_meetings"]}
         high_prio_placed = sum(
-            1 for m in self.scheduled if m["id"] not in existing_ids and m["priority"] in (1, 2)
+            1 for m in self.scheduled if m["id"] not in existing_ids and m.get("priority") in (1, 2)
         )
         high_prio_rate = (high_prio_placed / high_prio_total * 100) if high_prio_total else 100
 
@@ -375,6 +520,8 @@ def run_all_optima(data: dict):
         for item in res["report"]:
             if item["status"] == "scheduled":
                 print(f"  [УСПЕХ]    {item['id']} ({item['title']}, приор. {item['priority']}) -> {item['info']}")
+            elif item["status"] == "invalid":
+                print(f"  [ОШИБКА]   {item['id']} ({item['title']}) -> {item['reason']}")
             else:
                 print(f"  [КОНФЛИКТ] {item['id']} ({item['title']}, приор. {item['priority']}) -> {item['reason']}")
                 for idx, comp in enumerate(item["compromises"], 1):
@@ -401,10 +548,13 @@ def input_new_request(next_num: int) -> dict:
     print("\n--- ДОБАВЛЕНИЕ НОВОЙ ЗАЯВКИ ---")
     title = input("1. Название встречи: ").strip() or f"Новая встреча {next_num}"
     prio_raw = input("2. Приоритет (1 - критический .. 4 - низкий) [2]: ").strip()
-    priority = int(prio_raw) if prio_raw.isdigit() else 2
+    priority = int(prio_raw) if prio_raw.isdigit() and 1 <= int(prio_raw) <= 4 else 2
 
     dur_raw = input("3. Длительность в минутах (30, 60, 90...) [60]: ").strip()
-    duration_min = int(dur_raw) if dur_raw.isdigit() else 60
+    try:
+        duration_min = int(dur_raw) if dur_raw else 60
+    except ValueError:
+        duration_min = 60
 
     fmt = input("4. Формат (in_person / hybrid / online) [online]: ").strip() or "online"
     eq_raw = input("5. Оборудование через запятую (vcs, screen, projector, board или Enter): ").strip()
@@ -420,7 +570,7 @@ def input_new_request(next_num: int) -> dict:
     preferred_window = None
     if "-" in win_raw:
         parts = [x.strip() for x in win_raw.split("-")]
-        if len(parts) == 2:
+        if len(parts) == 2 and ":" in parts[0] and ":" in parts[1]:
             preferred_window = parts
 
     return {
@@ -450,4 +600,3 @@ if __name__ == "__main__":
         new_req = input_new_request(next_id)
         schedule_data["meeting_requests"].append(new_req)
         run_all_optima(schedule_data)
-
