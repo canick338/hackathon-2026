@@ -101,3 +101,7 @@ target/
 logs/
 tmp/
 temp/
+
+/.env.example
+/.gitattributes
+/.gitignore
